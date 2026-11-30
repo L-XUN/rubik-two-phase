@@ -842,7 +842,7 @@ export const _rotations = () => ROTATIONS;
 
 const INPUT = process.env.MAKEFUN_INPUT_DIR ?? "/input";
 const OUTPUT = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-const NODES_PER_VIEW = 4000000;
+const NODES_PER_VIEW = 2000000;
 const MAX_PHASE1 = 14;
 
 initTables();
