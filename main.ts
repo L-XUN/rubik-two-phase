@@ -628,13 +628,12 @@ export function invertMoves(moves: number[]): number[] {
 //
 // /input holds one directory per instance with its cube.txt; the answer goes to
 // /output/<id>/solution.txt as a move string in the half-turn metric. Every instance gets the
-// same node budgets and the search counts nodes, never the clock, so two executions write the
-// same bytes whatever the machine's speed.
+// same two searches with the same node budget, and the search counts nodes, never the clock, so
+// two executions write the same bytes whatever the machine's speed.
 
 const INPUT = process.env.MAKEFUN_INPUT_DIR ?? "/input";
 const OUTPUT = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-const VIEW_NODES = 2000000;
-const EXTRA_NODES = 4000000;
+const VIEW_NODES = 5000000;
 
 initTables();
 for (const id of readdirSync(INPUT).sort()) {
@@ -643,15 +642,10 @@ for (const id of readdirSync(INPUT).sort()) {
   try {
     const cube = cubeFromFacelets(readFileSync(join(dir, "cube.txt"), "utf8").trim());
     if (cube !== null) {
-      // the same position searched as it is and inverted, then the shorter answer kept
+      // the same position searched as it is and inverted, keeping the shorter answer
       moves = solve(cube, VIEW_NODES, { maxPhase1: 14 }).moves;
       const mirrored = invertMoves(solve(inverseCube(cube), VIEW_NODES, { maxPhase1: 14 }).moves);
       if (mirrored.length > 0 && (moves.length === 0 || mirrored.length < moves.length)) moves = mirrored;
-      // a solution still above twenty moves or an unanswered instance gets a deeper search
-      if (moves.length === 0 || moves.length > 18) {
-        const deeper = solve(cube, EXTRA_NODES, { maxPhase1: 15 }).moves;
-        if (deeper.length > 0 && (moves.length === 0 || deeper.length < moves.length)) moves = deeper;
-      }
     }
   } catch {
     moves = [];
