@@ -588,6 +588,17 @@ export function solve(cube: Cubie, budget: number, opts?: SolveOptions): SolveRe
     _best.push(bestLen);
     if (aborted) break;
   }
+  if (bestMovesLen === 0) {
+    // nothing found inside the budget: widen the goal once, with its own allowance
+    capTotal = 26;
+    aborted = false;
+    nodeBudget = nodes + budget * 2;
+    for (let d1 = 0; d1 <= 12 && !aborted; d1++) {
+      p1Exact = d1;
+      boundLimit = p1Exact < bestLen - 1 ? p1Exact : bestLen - 1;
+      phase1Dfs(startTw, startFl, startSl, 0, -1);
+    }
+  }
   if (bestMovesLen === 0) return { moves: [], nodes, total: -1 };
   let out: number[] = [];
   for (let i = 0; i < bestMovesLen; i++) out.push(bestMoves[i]);
@@ -833,17 +844,25 @@ export function unrotateMove(m: number, sigma: number[]): number {
 }
 export const _rotations = () => ROTATIONS;
 
+// dev helper
+export function h1of(cube: Cubie): number {
+  let mask = 0;
+  for (let i = 0; i < 12; i++) if (cube.ep[i] >= 8) mask |= 1 << i;
+  return h1(twistOf(cube.co), flipOf(cube.eo), comboRank[mask]);
+}
+(initTables as any).h1 = (co: any, eo: any, mask: number) => h1(twistOf(co), flipOf(eo), comboRank[mask]);
+
 // ------------------------------------------------------------------ driver
 //
 // /input holds one directory per instance with its cube.txt; the answer goes to
-// /output/<id>/solution.txt as a move string in the half-turn metric. Each instance gets the
-// same node budget, and the search counts nodes and never the clock, so two executions write
-// the same bytes.
+// /output/<id>/solution.txt as a move string in the half-turn metric. Every instance gets the
+// same node budgets and the search counts nodes, never the clock, so two executions write the
+// same bytes whatever the machine's speed.
 
 const INPUT = process.env.MAKEFUN_INPUT_DIR ?? "/input";
 const OUTPUT = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-const NODES_PER_VIEW = 2000000;
-const MAX_PHASE1 = 14;
+const VIEW_NODES = 2000000;
+const EXTRA_NODES = 6000000;
 
 initTables();
 for (const id of readdirSync(INPUT).sort()) {
@@ -852,12 +871,15 @@ for (const id of readdirSync(INPUT).sort()) {
   try {
     const cube = cubeFromFacelets(readFileSync(join(dir, "cube.txt"), "utf8").trim());
     if (cube !== null) {
-      const forward = solve(cube, NODES_PER_VIEW, { maxPhase1: MAX_PHASE1 });
-      const backward = solve(inverseCube(cube), NODES_PER_VIEW, { maxPhase1: MAX_PHASE1 });
-      const back = invertMoves(backward.moves);
-      moves = back.length > 0 && (forward.moves.length === 0 || back.length < forward.moves.length)
-        ? back
-        : forward.moves;
+      // the same position searched as it is and inverted, then the shorter answer kept
+      moves = solve(cube, VIEW_NODES, { maxPhase1: 14 }).moves;
+      const mirrored = invertMoves(solve(inverseCube(cube), VIEW_NODES, { maxPhase1: 14 }).moves);
+      if (mirrored.length > 0 && (moves.length === 0 || mirrored.length < moves.length)) moves = mirrored;
+      // a solution still above twenty moves or an unanswered instance gets a deeper search
+      if (moves.length === 0 || moves.length > 18) {
+        const deeper = solve(cube, EXTRA_NODES, { maxPhase1: 15 }).moves;
+        if (deeper.length > 0 && (moves.length === 0 || deeper.length < moves.length)) moves = deeper;
+      }
     }
   } catch {
     moves = [];
