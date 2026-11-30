@@ -418,8 +418,6 @@ const MOVES_AFTER: Int32Array[] = (() => {
 })();
 
 let nodes = 0;
-let p2nodes = 0;
-let p1nodes = 0;
 let nodeBudget = 0;
 let aborted = false;
 const p1path = new Int32Array(32);
@@ -478,7 +476,6 @@ function phase2Dfs(cp: number, ep: number, sp: number, depth: number, lastFace: 
   if (h2(cp, ep, sp) > p2Limit - depth) return false;
   if (depth === p2Limit) return cp === 0 && ep === 0 && sp === 0;
   if (++nodes > nodeBudget) { aborted = true; return false; }
-  p2nodes++;
   for (let k = 0; k < 10; k++) {
     const face = P2FACE[k];
     if (!allowedFace(face, lastFace)) continue;
@@ -527,7 +524,6 @@ function phase1Dfs(tw: number, fl: number, sl: number, depth: number, lastFace: 
   if (p1a[tw * SLICE_N + sl] > lim) return;
   if (p1b[fl * SLICE_N + sl] > lim) return;
   if (++nodes > nodeBudget) { aborted = true; return; }
-  p1nodes++;
   if (depth === p1Exact) {
     if (tw !== 0 || fl !== 0 || sl !== 0) return;
     const cur = stateAtPath(depth);
@@ -578,14 +574,10 @@ export function solve(cube: Cubie, budget: number, opts?: SolveOptions): SolveRe
   bestMovesLen = 0;
   capTotal = 22;
 
-  _stats.length = 0; _best.length = 0;
   for (let d1 = 0; d1 <= maxD1; d1++) {
     p1Exact = d1;
     boundLimit = p1Exact < bestLen - 1 ? p1Exact : bestLen - 1;
-    const n0 = nodes;
     phase1Dfs(startTw, startFl, startSl, 0, -1);
-    _stats.push(nodes - n0);
-    _best.push(bestLen);
     if (aborted) break;
   }
   if (bestMovesLen === 0) {
@@ -600,146 +592,10 @@ export function solve(cube: Cubie, budget: number, opts?: SolveOptions): SolveRe
     }
   }
   if (bestMovesLen === 0) return { moves: [], nodes, total: -1 };
-  let out: number[] = [];
+  const out: number[] = [];
   for (let i = 0; i < bestMovesLen; i++) out.push(bestMoves[i]);
-  // shave disabled: two-phase solutions turn out to have no local redundancy at this scale
   return { moves: out, nodes, total: out.length };
 }
-export const _stats: number[] = [];
-export const _split = () => [p1nodes, p2nodes];   // dev: nodes spent per phase-1 depth
-export const _best: number[] = [];    // dev: best length found per phase-1 depth
-// ---------------------------------------------------------------- local shave
-//
-// Two-phase solutions carry local redundancy: a run of a few moves often has a shorter
-// equivalent. Every position within five moves of solved is kept in a small open-addressing
-// table (its moves packed in an int), so a six-move window can be replaced by the five or fewer
-// moves that do the same, and the whole solution gets shorter.
-
-const SHAVE_DEPTH = 5;
-const SHAVE_BITS = 22;
-const SHAVE_SIZE = 1 << SHAVE_BITS;
-const SHAVE_MASK = SHAVE_SIZE - 1;
-const shaveKeys = new Int32Array(SHAVE_SIZE).fill(-1);
-const shaveVals = new Int32Array(SHAVE_SIZE);
-let shaveReady = false;
-
-function stateHash(cp: ArrayLike<number>, co: ArrayLike<number>, ep: ArrayLike<number>, eo: ArrayLike<number>): number {
-  let h = 0x811c9dc5 | 0;
-  for (let i = 0; i < 8; i++) h = (Math.imul(h ^ cp[i], 0x01000193) + co[i]) | 0;
-  for (let i = 0; i < 12; i++) h = (Math.imul(h ^ ep[i], 0x01000193) + eo[i]) | 0;
-  return h;
-}
-
-function shavePut(h: number, packed: number): void {
-  let i = h & SHAVE_MASK;
-  for (;;) {
-    if (shaveKeys[i] === -1) { shaveKeys[i] = h; shaveVals[i] = packed; return; }
-    if (shaveKeys[i] === h) return;
-    i = (i + 1) & SHAVE_MASK;
-  }
-}
-
-function shaveGet(h: number): number {
-  let i = h & SHAVE_MASK;
-  for (;;) {
-    const k = shaveKeys[i];
-    if (k === -1) return -1;
-    if (k === h) return shaveVals[i];
-    i = (i + 1) & SHAVE_MASK;
-  }
-}
-
-const scp = new Uint8Array(8), sco = new Uint8Array(8), sep = new Uint8Array(12), seo = new Uint8Array(12);
-
-function shaveBuild(): void {
-  if (shaveReady) return;
-  const dc = new Uint8Array(8), de = new Uint8Array(12);
-  const path = new Int32Array(SHAVE_DEPTH);
-  const rec = (cp: Uint8Array, co: Uint8Array, ep: Uint8Array, eo: Uint8Array, depth: number, lastFace: number): void => {
-    let packed = 0;
-    for (let i = depth - 1; i >= 0; i--) packed = (packed << 5) | path[i];
-    shavePut(stateHash(cp, co, ep, eo), packed | (depth << 25));
-    if (depth === SHAVE_DEPTH) return;
-    for (let m = 0; m < 18; m++) {
-      const face = FACEOF[m];
-      if (!allowedFace(face, lastFace)) continue;
-      const pcp = MOVE_CP[face], pco = MOVE_CO[face], pep = MOVE_EP[face], peo = MOVE_EO[face];
-      const power = m % 3;
-      let ccp = cp, cco = co, cep = ep, ceo = eo;
-      for (let k = 0; k <= power; k++) {
-        for (let i = 0; i < 8; i++) { dc[i] = ccp[pcp[i]]; }
-        for (let i = 0; i < 8; i++) sco[i] = (cco[pcp[i]] + pco[i]) % 3;
-        for (let i = 0; i < 12; i++) { de[i] = cep[pep[i]]; }
-        for (let i = 0; i < 12; i++) seo[i] = (ceo[pep[i]] + peo[i]) % 2;
-        ccp = dc.slice(); cco = sco.slice(); cep = de.slice(); ceo = seo.slice();
-      }
-      path[depth] = m;
-      rec(ccp, cco, cep, ceo, depth + 1, face);
-    }
-  };
-  rec(new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]), new Uint8Array(8), new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), new Uint8Array(12), 0, -1);
-  shaveReady = true;
-}
-
-/** The moves of the window, if a run of at most len moves does the same. */
-function shaveWindow(moves: ArrayLike<number>, from: number, len: number): number[] | null {
-  const c = newCube();
-  for (let i = 0; i < len; i++) turn(c, moves[from + i]);
-  const packed = shaveGet(stateHash(c.cp, c.co, c.ep, c.eo));
-  if (packed < 0) return null;
-  const n = (packed >>> 25) & 31;
-  if (n >= len) return null;
-  const out: number[] = [];
-  for (let i = n - 1; i >= 0; i--) out.push((packed >>> (5 * i)) & 31);
-  // verify (a hash collision must never shorten a solution wrongly)
-  const v = newCube();
-  for (const m of out) turn(v, m);
-  for (let i = 0; i < 8; i++) if (v.cp[i] !== c.cp[i] || v.co[i] !== c.co[i]) return null;
-  for (let i = 0; i < 12; i++) if (v.ep[i] !== c.ep[i] || v.eo[i] !== c.eo[i]) return null;
-  return out;
-}
-
-function cancelAdjacent(moves: number[]): number[] {
-  const out: number[] = [];
-  for (const m of moves) {
-    const last = out.length > 0 ? out[out.length - 1] : -1;
-    if (last >= 0 && ((last / 3) | 0) === ((m / 3) | 0)) {
-      const face = (m / 3) | 0;
-      const sum = (last % 3) + (m % 3);
-      out.pop();
-      if (sum % 3 !== 0 || sum === 3) out.push(face * 3 + (sum % 3));
-      continue;
-    }
-    out.push(m);
-  }
-  return out;
-}
-
-/** Shortens a solution by replacing short windows with their shortest equivalent. */
-function shaveSolution(moves: number[], maxNodes: number): number[] {
-  shaveBuild();
-  let cur = cancelAdjacent(moves);
-  const start = nodes;
-  for (let pass = 0; pass < 12; pass++) {
-    let improved = false;
-    for (let i = 0; i < cur.length; i++) {
-      if (nodes - start > maxNodes) return cur;
-      for (let len = 6; len >= 4; len--) {
-        if (i + len > cur.length) continue;
-        const rep = shaveWindow(cur, i, len);
-        if (rep === null) continue;
-        cur = cancelAdjacent(cur.slice(0, i).concat(rep, cur.slice(i + len)));
-        improved = true;
-        break;
-      }
-      if (improved) break;
-    }
-    if (!improved) break;
-  }
-  return cur;
-}
-export function _shaveWindow(m,l,a){return shaveWindow(m,l,a);}
-export { shaveSolution as _shaveSolution, shaveBuild as _shaveBuild };
 
 /** The inverse of a cube position: the moves that undo it. */
 export function inverseCube(c: Cubie): Cubie {
@@ -767,90 +623,6 @@ export function invertMoves(moves: number[]): number[] {
   }
   return out;
 }
-// ---------------------------------------------------------------- cube symmetries
-//
-// Conjugating a position by a whole-cube rotation gives another position of the same distance,
-// but a different two-phase split: the phase-1 depth (and so the cost of the search) can differ
-// by several moves, so solving a handful of rotated views and keeping the shortest answer finds
-// better solutions for the same work.
-
-const FACE_VECTORS = [
-  [0, 1, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0], [-1, 0, 0], [0, 0, -1],
-];
-
-export function faceletsOf(c: Cubie): string {
-  const out = new Array<string>(54);
-  for (let i = 0; i < 6; i++) out[9 * i + 4] = FACES[i];
-  for (let i = 0; i < 8; i++) for (let n = 0; n < 3; n++) out[CORNER_FACELET[i][(n + c.co[i]) % 3]] = CORNER_COLOR[c.cp[i]][n];
-  for (let i = 0; i < 12; i++) for (let n = 0; n < 2; n++) out[EDGE_FACELET[i][(n + c.eo[i]) % 2]] = EDGE_COLOR[c.ep[i]][n];
-  return out.join('');
-}
-
-/** The 24 rotations of the cube, each as the face each old face letter becomes. */
-const ROTATIONS: number[][] = (() => {
-  const out: number[][] = [];
-  const perms = [
-    [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
-  ];
-  const signs = [
-    [1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1],
-    [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1],
-  ];
-  for (const p of perms) {
-    for (const s of signs) {
-      // build the matrix m: row i takes axis p[i] with sign s[i]
-      const m = [
-        [0, 0, 0], [0, 0, 0], [0, 0, 0],
-      ];
-      for (let i = 0; i < 3; i++) m[i][p[i]] = s[i];
-      const det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-      if (det !== 1) continue; // keep the rotations, not the reflections
-      const sigma: number[] = [];
-      for (let f = 0; f < 6; f++) {
-        const v = FACE_VECTORS[f];
-        const w = [
-          m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
-          m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
-          m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
-        ];
-        const g = FACE_VECTORS.findIndex((q) => q[0] === w[0] && q[1] === w[1] && q[2] === w[2]);
-        sigma.push(g);
-      }
-      out.push(sigma);
-    }
-  }
-  return out;
-})();
-
-/** The facelet string of the cube seen through rotation sigma (old face i shows as face sigma[i]). */
-export function rotateFacelets(s: string, sigma: number[]): string {
-  const inverse = new Array<number>(6);
-  for (let i = 0; i < 6; i++) inverse[sigma[i]] = i;
-  const out = new Array<string>(54);
-  for (let j = 0; j < 6; j++) {
-    const from = inverse[j];
-    for (let k = 0; k < 9; k++) out[9 * j + k] = FACES[sigma[FACES.indexOf(s[9 * from + k])]];
-  }
-  return out.join('');
-}
-
-/** The move a move of the rotated view is, in the original frame. */
-export function unrotateMove(m: number, sigma: number[]): number {
-  const inverse = new Array<number>(6);
-  for (let i = 0; i < 6; i++) inverse[sigma[i]] = i;
-  return inverse[(m / 3) | 0] * 3 + (m % 3);
-}
-export const _rotations = () => ROTATIONS;
-
-// dev helper
-export function h1of(cube: Cubie): number {
-  let mask = 0;
-  for (let i = 0; i < 12; i++) if (cube.ep[i] >= 8) mask |= 1 << i;
-  return h1(twistOf(cube.co), flipOf(cube.eo), comboRank[mask]);
-}
-(initTables as any).h1 = (co: any, eo: any, mask: number) => h1(twistOf(co), flipOf(eo), comboRank[mask]);
 
 // ------------------------------------------------------------------ driver
 //
