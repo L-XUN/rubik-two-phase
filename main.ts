@@ -634,7 +634,7 @@ export function invertMoves(moves: number[]): number[] {
 const INPUT = process.env.MAKEFUN_INPUT_DIR ?? "/input";
 const OUTPUT = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 const VIEW_NODES = 2000000;
-const EXTRA_NODES = 6000000;
+const EXTRA_NODES = 4000000;
 
 initTables();
 for (const id of readdirSync(INPUT).sort()) {
